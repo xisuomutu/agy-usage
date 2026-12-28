@@ -1,10 +1,32 @@
-# 用量统计（`agy-usage`）
-
-面向 Antigravity 桌面端的纯本地离线、只读 Token 用量、上下文与多智能体（Fleet）统计观测插件。
+<div align="center">
+  <img src="assets/logo.svg" alt="用量统计 Logo" width="88" height="88" />
+  <h1>用量统计（<code>agy-usage</code>）</h1>
+  <p>面向 Antigravity 桌面端的纯本地离线、只读 Token 用量、上下文窗口与多智能体（Fleet）统计观测插件。</p>
+</div>
 
 - **零模型上下文污染**：全部 MCP 工具与入口均声明 `visibility: ["app"]`，不会进入模型上下文。
 - **双视图分工**：右侧辅助面板按会话严格隔离展示当前会话统计，左侧全页视图以单页形式汇总跨项目历史与当日消耗。
 - **纯本地只读 & 零后台轮询**：仅在本地解析对话轨迹与轻量 Hook 计时日志，按需事件触发刷新，不发起任何外部网络请求。
+
+---
+
+## 界面预览
+
+### 左侧全局总览（跨会话单页）
+
+支持时间范围切换（`近 7 天` / `近 30 天` / `近一年`）、非对称 Bento 核心指标、近一年滚动日历 Token 消耗热力图、近 7 天趋势、Token 占比（按类型 / 按项目）、独占一行的今日 Token 消耗专栏（三环形图 + 项目与会话消耗）、按项目分组的会话总览以及本地索引缓存管理。
+
+<p align="center">
+  <img src="assets/preview-global.png" alt="用量统计左侧全局总览界面" width="100%" />
+</p>
+
+### 右侧辅助面板（当前会话与智能体团队）
+
+按当前打开会话自动隔离展示核心指标、7 类 Token 组成、当前上下文窗口进度与智能体团队统计（自动汇总子智能体、Swarm 成员及分支问题，零重复计费）。
+
+<p align="center">
+  <img src="assets/preview-sidecar.png" alt="用量统计右侧辅助面板界面" width="440" />
+</p>
 
 ---
 
@@ -42,7 +64,7 @@
 ├── plugin.json                 # 插件清单
 ├── mcp_config.json             # 左侧全局视图 Stdio MCP Server 配置
 ├── hooks.json                  # 生命周期轻量计时探针配置
-├── assets/logo.svg             # 插件图标
+├── assets/                     # 插件图标（logo.svg）与界面预览图
 ├── dist/                       # 预构建单文件前端产物（app.html / sidecar.html）
 ├── docs/contracts.md           # 架构与数据契约说明
 ├── hooks/probe.cjs             # 零依赖 Node.js Hook 探针
@@ -51,6 +73,7 @@
 ├── ui/                         # TypeScript 前端源码与单文件打包脚本
 ├── scripts/validate_plugin.py  # 插件清单与构建产物合规自检脚本
 ├── tests/                      # 单元测试与端到端集成测试
+├── LICENSE                     # MIT 开源协议
 ├── pyproject.toml
 └── uv.lock
 ```
@@ -72,7 +95,7 @@
 由于 `mcp_config.json` 与 `sidecar.json` 默认以 `--offline --no-sync` 启动以确保极速离线响应、避免启动超时，**首次安装必须在插件根目录执行一次 `uv sync`** 创建 `.venv/`：
 
 ```bash
-git clone <your-repo-url> agy-usage
+git clone https://github.com/xisuomutu/agy-usage.git agy-usage
 cd agy-usage
 uv sync
 ```
