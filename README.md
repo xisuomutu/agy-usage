@@ -2,6 +2,11 @@
   <img src="assets/logo.svg" alt="用量统计 Logo" width="88" height="88" />
   <h1>用量统计（<code>agy-usage</code>）</h1>
   <p>面向 Antigravity 桌面端的纯本地离线、只读 Token 用量、上下文窗口与多智能体（Fleet）统计观测插件。</p>
+  <p>
+    <a href="https://github.com/xisuomutu/agy-usage/actions/workflows/ci.yml"><img src="https://github.com/xisuomutu/agy-usage/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/xisuomutu/agy-usage/releases"><img src="https://img.shields.io/github/v/release/xisuomutu/agy-usage?label=Release" alt="Latest Release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/xisuomutu/agy-usage?label=License" alt="MIT License" /></a>
+  </p>
 </div>
 
 - **零模型上下文污染**：全部 MCP 工具与入口均声明 `visibility: ["app"]`，不会进入模型上下文。
@@ -61,6 +66,7 @@
 
 ```text
 .
+├── .github/workflows/          # GitHub Actions CI 自动体检与 Tag 自动发版
 ├── plugin.json                 # 插件清单
 ├── mcp_config.json             # 左侧全局视图 Stdio MCP Server 配置
 ├── hooks.json                  # 生命周期轻量计时探针配置
@@ -90,37 +96,49 @@
 
 ## 安装与启用
 
-### 1. 克隆仓库并初始化后端虚拟环境
+### 1. 克隆插件并挂载到 Antigravity（二选一）
 
-由于 `mcp_config.json` 与 `sidecar.json` 默认以 `--offline --no-sync` 启动以确保极速离线响应、避免启动超时，**首次安装必须在插件根目录执行一次 `uv sync`** 创建 `.venv/`：
+- **方式 A：直接克隆到全局插件目录（推荐，免配置）**
+
+  **Windows（PowerShell）**：
+  ```powershell
+  mkdir "$env:USERPROFILE\.gemini\config\plugins" -Force
+  cd "$env:USERPROFILE\.gemini\config\plugins"
+  git clone https://github.com/xisuomutu/agy-usage.git agy-usage
+  ```
+
+  **macOS / Linux**：
+  ```bash
+  mkdir -p ~/.gemini/config/plugins
+  cd ~/.gemini/config/plugins
+  git clone https://github.com/xisuomutu/agy-usage.git agy-usage
+  ```
+
+- **方式 B：克隆到任意目录，并通过 `plugins.json` 引用（适合本地开发）**
+  1. 将仓库克隆到你选择的本地目录（例如 `git clone https://github.com/xisuomutu/agy-usage.git agy-usage`）。
+  2. 编辑 `~/.gemini/config/plugins.json`（Windows 为 `%USERPROFILE%\.gemini\config\plugins.json`，需保存为 **UTF-8 无 BOM**）：
+     ```json
+     {
+       "entries": [
+         {
+           "path": "/path/to/parent-dir",
+           "include_only": ["agy-usage"]
+         }
+       ]
+     }
+     ```
+
+### 2. 在插件最终目录初始化后端虚拟环境
+
+由于 `mcp_config.json` 与 `sidecar.json` 默认以 `--offline --no-sync` 启动以确保极速离线响应、避免启动超时，**请务必进入插件最终存放的根目录后执行一次 `uv sync`** 创建 `.venv/`：
 
 ```bash
-git clone https://github.com/xisuomutu/agy-usage.git agy-usage
 cd agy-usage
 uv sync
 ```
 
-> 若在无网络环境使用本地已缓存的依赖，可执行 `uv sync --offline`。
-
-### 2. 挂载到 Antigravity（二选一）
-
-- **方式 A：直接放入全局插件目录**
-  将插件目录复制或直接克隆到 Antigravity 全局插件路径：
-  - **Windows**：`%USERPROFILE%\.gemini\config\plugins\agy-usage`
-  - **macOS / Linux**：`~/.gemini/config/plugins/agy-usage`
-
-- **方式 B：通过 `plugins.json` 引用本地目录**
-  编辑 `~/.gemini/config/plugins.json`（Windows 为 `%USERPROFILE%\.gemini\config\plugins.json`，需保存为 **UTF-8 无 BOM**）：
-  ```json
-  {
-    "entries": [
-      {
-        "path": "/path/to/parent-dir",
-        "include_only": ["agy-usage"]
-      }
-    ]
-  }
-  ```
+> - 请在确定好最终目录后再执行 `uv sync`（若后续移动了插件文件夹，请在移动后的目录重新执行一次 `uv sync` 刷新虚拟环境路径）。
+> - 若在无网络环境使用本地已缓存的依赖，可执行 `uv sync --offline`。
 
 ### 3. 启用与打开
 

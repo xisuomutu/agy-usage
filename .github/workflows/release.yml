@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Validate, Package & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches plugin versions
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          ver = tag[1:] if tag.startswith("v") else tag
+
+          pj_ver = json.loads(Path("plugin.json").read_text(encoding="utf-8")).get("version")
+          py_ver = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          contracts_txt = Path("src/agy_usage/contracts.py").read_text(encoding="utf-8")
+          m = re.search(r'PLUGIN_VERSION\s*=\s*"([^"]+)"', contracts_txt)
+          c_ver = m.group(1) if m else None
+
+          mismatches = []
+          if pj_ver != ver:
+              mismatches.append(f"plugin.json={pj_ver!r}")
+          if py_ver != ver:
+              mismatches.append(f"pyproject.toml={py_ver!r}")
+          if c_ver != ver:
+              mismatches.append(f"contracts.py={c_ver!r}")
+          if mismatches:
+              print(f"ERROR: Tag {tag!r} (version {ver!r}) does not match: {', '.join(mismatches)}", file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: Tag {tag} matches plugin.json, pyproject.toml, and contracts.py ({ver}).")
+          PY
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Build & verify frontend
+        working-directory: ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Sync Python environment & run full verification
+        run: |
+          uv sync --frozen
+          uv run python scripts/validate_plugin.py
+          uv run pytest -q
+
+      - name: Package clean ready-to-install plugin archives
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          STAGE="release-stage/agy-usage"
+          OUT="release-artifacts"
+          rm -rf release-stage "$OUT"
+          mkdir -p "$STAGE/assets" "$STAGE/dist" "$STAGE/hooks" "$STAGE/sidecars/usage_pane" "$OUT"
+
+          cp plugin.json mcp_config.json hooks.json pyproject.toml uv.lock LICENSE README.md "$STAGE/"
+          cp assets/logo.svg "$STAGE/assets/"
+          cp dist/app.html dist/sidecar.html "$STAGE/dist/"
+          cp hooks/probe.cjs "$STAGE/hooks/"
+          cp sidecars/usage_pane/sidecar.json "$STAGE/sidecars/usage_pane/"
+          cp -r src "$STAGE/"
+          find "$STAGE" -type d -name "__pycache__" -prune -exec rm -rf {} +
+          find "$STAGE" -type f -name "*.py[cod]" -delete
+
+          (cd release-stage && zip -rq "../$OUT/agy-usage-${TAG_NAME}.zip" agy-usage)
+          tar -czf "$OUT/agy-usage-${TAG_NAME}.tar.gz" -C release-stage agy-usage
+          (cd "$OUT" && sha256sum "agy-usage-${TAG_NAME}.zip" "agy-usage-${TAG_NAME}.tar.gz" > SHA256SUMS.txt)
+          ls -lh "$OUT"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXTRA_FLAG="--latest"
+          if [[ "$TAG_NAME" == *-* ]]; then
+            EXTRA_FLAG="--prerelease"
+          fi
+          gh release create "$TAG_NAME" \
+            "release-artifacts/agy-usage-${TAG_NAME}.zip" \
+            "release-artifacts/agy-usage-${TAG_NAME}.tar.gz" \
+            "release-artifacts/SHA256SUMS.txt" \
+            --title "$TAG_NAME" \
+            --generate-notes \
+            "$EXTRA_FLAG"

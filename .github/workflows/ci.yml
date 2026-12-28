@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI build dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: TypeScript typecheck
+        working-directory: ui
+        run: npm run typecheck
+
+      - name: Build single-file HTML bundles
+        working-directory: ui
+        run: npm run build
+
+      - name: Verify built bundles exist
+        run: |
+          test -s dist/app.html
+          test -s dist/sidecar.html
+
+  backend:
+    name: Backend Validate & Pytest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js (for hook probe tests)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync Python environment from uv.lock
+        run: uv sync --frozen
+
+      - name: Validate plugin manifests & bundles
+        run: uv run python scripts/validate_plugin.py
+
+      - name: Run unit & integration tests
+        run: uv run pytest -q
