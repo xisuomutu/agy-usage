@@ -1,0 +1,7 @@
+{
+  "name": "agy-usage",
+  "displayName": "用量统计",
+  "version": "0.1.0",
+  "description": "面向 Antigravity 的极低内存、100% 纯本地离线用量统计与多 Agent 编队（Fleet）只读观测插件。",
+  "logo": "assets/logo.svg"
+}

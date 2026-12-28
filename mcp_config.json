@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "agy-usage": {
+      "command": "uv",
+      "args": [
+        "run",
+        "-q",
+        "--offline",
+        "--no-sync",
+        "--project",
+        "${PLUGIN_ROOT}",
+        "python",
+        "-m",
+        "agy_usage.server",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ],
+      "env": {
+        "AGY_USAGE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "AGY_USAGE_DATA_DIR": "${PLUGIN_DATA}",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

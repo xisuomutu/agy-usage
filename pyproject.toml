@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agy-usage"
+version = "0.1.0"
+description = "Antigravity 纯本地离线用量统计与多 Agent 编队（Fleet）只读观测插件后端服务"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.26.0,<2.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.0",
+    "pytest-asyncio>=1.4.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agy_usage"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

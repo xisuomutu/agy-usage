@@ -1,0 +1,34 @@
+{
+  "command": "uv",
+  "args": [
+    "run",
+    "-q",
+    "--offline",
+    "--no-sync",
+    "--project",
+    "../..",
+    "python",
+    "-m",
+    "agy_usage.sidecar_server"
+  ],
+  "env": {
+    "PYTHONUTF8": "1"
+  },
+  "restart_policy": "always",
+  "display_name": "用量统计",
+  "description": "在当前会话右侧实时展示本会话核心指标、Token 组成、当前上下文窗口与智能体团队统计（含分支问题归属汇总）。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "用量统计",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "用量统计"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+# Python virtual environment, bytecode, and test/lint caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Frontend dependencies & logs (keep dist/*.html for ready-to-use plugin bundles)
+ui/node_modules/
+*.log
+npm-debug.log*
+
+# Local runtime / temporary files
+.env
+.env.*
+*.tmp.*
+.probe_tmp/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

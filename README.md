@@ -1,0 +1,139 @@
+# 用量统计（`agy-usage`）
+
+面向 Antigravity 桌面端的纯本地离线、只读 Token 用量、上下文与多智能体（Fleet）统计观测插件。
+
+- **零模型上下文污染**：全部 MCP 工具与入口均声明 `visibility: ["app"]`，不会进入模型上下文。
+- **双视图分工**：右侧辅助面板按会话严格隔离展示当前会话统计，左侧全页视图以单页形式汇总跨项目历史与当日消耗。
+- **纯本地只读 & 零后台轮询**：仅在本地解析对话轨迹与轻量 Hook 计时日志，按需事件触发刷新，不发起任何外部网络请求。
+
+---
+
+## 核心功能
+
+### 1. 右侧辅助面板（当前会话）
+打开任意运行中或历史会话时自动锁定并展示该会话数据（存在多智能体协作或分支问题时自动合并家族总账且不重复计费）：
+- **核心指标**：团队成员数 / 分支问题数徽章、总消耗 Token、今日消耗 Token、工具调用次数、缓存命中率、简短模型耗时（总计与均值）。
+- **Token 组成**：实付新增输入、缓存读取、模型输出，以及按 7 类内容拆分的占比条（悬停单向高亮对应图例）。
+- **当前上下文窗口**：按模型实际有效上限展示已用 Token 与百分比、首轮静态基座估算、上下文占比(估算)，支持 `/compact` 后即时回落。
+- **智能体团队统计**：自动展示多智能体成员及分支问题（`分支问题` 独立徽章）的消耗占比条与主/子拓扑树（含模型、步数、计费占比、缓存命中率与上下文进度）。
+
+### 2. 左侧全局总览（跨会话单页）
+- **时间范围筛选**：支持 `近 7 天`、`近 30 天`、`近一年` 一键滑动切换，联动更新下方汇总指标与占比图。
+- **非对称 Bento 核心指标**：总计费 Token（附输入 / 缓存读 / 输出构成条）、今日消耗 Token、平均缓存命中率、活跃与连续使用天数。
+- **Token 消耗热力图**：近一年滚动日历形态热力图（由浅至深分级配色、跨年自动标注 `YYYY年1月`、含未来日期占位，悬停查看当日明细）。
+- **趋势与占比图**：
+  - **近 7 天 Token 趋势**：按日展示缓存读取与新增输入/输出，点击柱条查看当日明细。
+  - **Token 占比(估算)**：支持在 **`按类型`** 与 **`按项目`** 两种环形图视角间滑动切换。
+- **今日 Token 消耗专栏**：独占一行展示今日总览，包含三组独立环形图（`输入 / 缓存 / 输出占比`、`按类型占比(估算)`、`按项目占比`）以及按项目折叠的 **`项目与会话消耗`** 卡片列表（按 `Token用量 ↓` 排序，附缓存命中率与上下文进度条）。
+- **会话总览**：按项目分组展示全部会话（自动同步 Antigravity 会话命名，分支问题自动并入所属父会话），支持按 `最近使用` / `Token 总量` 排序。
+- **本地索引缓存管理**：集成在主界面底部，支持查看数据目录、分片/已索引会话数与缓存占用，以及一键清空本地索引缓存（不会删除原始对话轨迹）。
+
+---
+
+## 架构与目录结构
+
+- **右侧辅助面板（Aux Pane）**：由本地只读 Sidecar（`agy_usage.sidecar_server`，仅绑定 `127.0.0.1`，`allows_user_interactions: false`）驱动，加载自包含单文件 `dist/sidecar.html`。
+- **左侧全局总览（Global）**：由本地 Stdio MCP Server（`agy_usage.server`）驱动，加载自包含单文件 `dist/app.html`。
+- **轻量旁路探针**：`hooks/probe.cjs` 在会话生命周期仅以 `O(1)` 追加单行 JSONL 计时日志，严格 fail-open。
+- **本地索引存储**：64 分片原子 JSON 缓存（FNV-1a 分片 + 防抖合批 + 临时文件原子替换），落盘于 `~/.gemini/antigravity/plugin-data/agy-usage/`。
+
+```text
+.
+├── plugin.json                 # 插件清单
+├── mcp_config.json             # 左侧全局视图 Stdio MCP Server 配置
+├── hooks.json                  # 生命周期轻量计时探针配置
+├── assets/logo.svg             # 插件图标
+├── dist/                       # 预构建单文件前端产物（app.html / sidecar.html）
+├── docs/contracts.md           # 架构与数据契约说明
+├── hooks/probe.cjs             # 零依赖 Node.js Hook 探针
+├── sidecars/usage_pane/        # 右侧辅助面板 Sidecar 清单
+├── src/agy_usage/              # Python 后端（核心解析引擎、分支问题归属、64 分片存储、MCP/Sidecar 服务）
+├── ui/                         # TypeScript 前端源码与单文件打包脚本
+├── scripts/validate_plugin.py  # 插件清单与构建产物合规自检脚本
+├── tests/                      # 单元测试与端到端集成测试
+├── pyproject.toml
+└── uv.lock
+```
+
+---
+
+## 环境要求
+
+- **Antigravity 桌面端**
+- **[uv](https://docs.astral.sh/uv/)**：用于创建 Python 3.12+ 虚拟环境并运行后端服务（唯一运行时依赖：`mcp`）
+- **Node.js**（推荐）：用于运行 `hooks/probe.cjs` 记录精确计时与工作区事件（预构建 `dist/*.html` 已随仓库提供，普通使用无需前端编译；即使未安装 `node`，探针也会 fail-open 不影响对话）
+
+---
+
+## 安装与启用
+
+### 1. 克隆仓库并初始化后端虚拟环境
+
+由于 `mcp_config.json` 与 `sidecar.json` 默认以 `--offline --no-sync` 启动以确保极速离线响应、避免启动超时，**首次安装必须在插件根目录执行一次 `uv sync`** 创建 `.venv/`：
+
+```bash
+git clone <your-repo-url> agy-usage
+cd agy-usage
+uv sync
+```
+
+> 若在无网络环境使用本地已缓存的依赖，可执行 `uv sync --offline`。
+
+### 2. 挂载到 Antigravity（二选一）
+
+- **方式 A：直接放入全局插件目录**
+  将插件目录复制或直接克隆到 Antigravity 全局插件路径：
+  - **Windows**：`%USERPROFILE%\.gemini\config\plugins\agy-usage`
+  - **macOS / Linux**：`~/.gemini/config/plugins/agy-usage`
+
+- **方式 B：通过 `plugins.json` 引用本地目录**
+  编辑 `~/.gemini/config/plugins.json`（Windows 为 `%USERPROFILE%\.gemini\config\plugins.json`，需保存为 **UTF-8 无 BOM**）：
+  ```json
+  {
+    "entries": [
+      {
+        "path": "/path/to/parent-dir",
+        "include_only": ["agy-usage"]
+      }
+    ]
+  }
+  ```
+
+### 3. 启用与打开
+
+1. 重启 Antigravity 桌面端，在左侧 **`Plugins`（插件）** 中确认 **`用量统计`** 已处于启用状态。
+2. **左侧全局总览**：直接点击左侧导航栏中的 **`用量统计`**。
+3. **右侧当前会话统计**：在任意会话右侧栏点击 **`+`**，选择 **`用量统计`**。
+
+---
+
+## 开发与验证
+
+### 前端构建（修改 `ui/` 后）
+
+```bash
+cd ui
+npm install          # 首次开发时安装构建依赖
+npm run typecheck    # TypeScript 类型检查
+npm run build        # 打包 dist/app.html 与 dist/sidecar.html
+```
+
+> 仅修改前端代码时，在对应面板内按 `Ctrl + R` 即可刷新生效；修改 Python 后端代码后，需在 **`Plugins`（插件）** 中重新开关插件（**Disable → Enable**）或重启 Antigravity。
+
+### 测试与插件自检
+
+```bash
+# 运行全部单元与集成测试
+uv run pytest
+
+# 校验插件清单、MCP/Sidecar 配置与单文件构建产物
+uv run python scripts/validate_plugin.py
+```
+
+---
+
+## 数据与隐私
+
+- 本插件为 **100% 本地只读观测工具**，不上传任何会话内容，不访问外部网络。
+- 仅读取 `~/.gemini/antigravity/brain/` 下的本地会话轨迹与宿主本机只读 `ConversationService` 元数据。
+- 插件自身索引与设置均存储在 `~/.gemini/antigravity/plugin-data/agy-usage/`；清空缓存不会影响任何 Antigravity 原始对话记录。
