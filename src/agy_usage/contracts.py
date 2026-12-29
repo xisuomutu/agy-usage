@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 PLUGIN_NAME = "agy-usage"
 PLUGIN_DISPLAY_NAME = "用量统计"
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 APP_RESOURCE_URI = "ui://agy-usage/app.html"
 APP_RESOURCE_MIME = "text/html;profile=mcp-app"
 SCHEMA_VERSION = 5
