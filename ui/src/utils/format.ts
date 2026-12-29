@@ -72,7 +72,13 @@ export function formatTokens(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '0';
   const abs = Math.abs(n);
   const sign = n < 0 ? '-' : '';
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000_000) {
+    const millions = abs / 1_000_000;
+    return `${sign}${millions.toLocaleString('en-US', {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })}M`;
+  }
   if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M`;
   if (abs >= 10_000) return `${sign}${(abs / 1_000).toFixed(1)}K`;
   if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(2)}K`;
