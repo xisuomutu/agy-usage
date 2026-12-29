@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agy-usage"
-version = "0.1.1"
+version = "0.1.2"
 description = "Antigravity 纯本地离线用量统计与多 Agent 编队（Fleet）只读观测插件后端服务"
 requires-python = ">=3.12"
 dependencies = [

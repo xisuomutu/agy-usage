@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 PLUGIN_NAME = "agy-usage"
 PLUGIN_DISPLAY_NAME = "用量统计"
-PLUGIN_VERSION = "0.1.1"
+PLUGIN_VERSION = "0.1.2"
 APP_RESOURCE_URI = "ui://agy-usage/app.html"
 APP_RESOURCE_MIME = "text/html;profile=mcp-app"
 SCHEMA_VERSION = 5
@@ -227,7 +227,7 @@ class SessionHead:
     totalBilledTokens: int = 0
     cacheHitRate: float = 0.0
 
-    # 简短模型耗时（仅总计与计次；不含工具耗时、不含活跃时长）
+    # 累计模型耗时（仅总计与计次；不含工具耗时、不含活跃时长）
     modelLatencyTotalMs: int = 0
     modelLatencyCount: int = 0
     latencySource: Literal["hook_exact", "none"] = "none"

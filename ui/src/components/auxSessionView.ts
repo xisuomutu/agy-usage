@@ -132,7 +132,7 @@ function renderContextStatsSection(session: SessionViewData, fleet: FleetSnapsho
           <div class="stat-value is-emerald" data-count-up="">${esc(formatPercent(cacheHitRate))}</div>
         </div>
         <div class="stat-tile stat-tile-third is-compact stat-tile-wide${latencyClass}" style="--enter-i:4">
-          <div class="stat-label">简短模型耗时</div>
+          <div class="stat-label">累计模型耗时</div>
           <div class="stat-value">${esc(latencyPrimary)}</div>
           <div class="stat-sub">${esc(latencySub)}</div>
         </div>
