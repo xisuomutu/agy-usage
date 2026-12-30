@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 INDEX_CACHE_DIRNAME = "index-cache.v1"
 SETTINGS_FILENAME = "settings.json"
 CONVERSATION_META_FILENAME = "conversation-meta.v1.json"
+DELETED_SESSIONS_FILENAME = "deleted-sessions.v1.json"
 EVENTS_DIRNAME = "events"
 
 
@@ -130,6 +131,7 @@ class ShardedJsonStore(SessionStore):
         self._index_dir = self._data_dir / INDEX_CACHE_DIRNAME
         self._settings_path = self._data_dir / SETTINGS_FILENAME
         self._conv_meta_path = self._data_dir / CONVERSATION_META_FILENAME
+        self._deleted_sessions_path = self._data_dir / DELETED_SESSIONS_FILENAME
         self._events_dir = self._data_dir / EVENTS_DIRNAME
 
         self._debounce_seconds = max(0.0, float(debounce_seconds))
@@ -535,6 +537,66 @@ class ShardedJsonStore(SessionStore):
                 return False
 
     # ------------------------------------------------------------------
+    # 已删除会话历史用量归档（deleted-sessions.v1.json，清空索引缓存时保留）
+    # ------------------------------------------------------------------
+
+    def load_deleted_sessions(self) -> dict[str, dict[str, Any]]:
+        """读取已删除会话的精简用量归档（缺失或损坏时静默返回空字典）。"""
+        with self._meta_lock:
+            if not self._deleted_sessions_path.exists():
+                return {}
+            try:
+                raw = json.loads(self._deleted_sessions_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning("Failed to load deleted-sessions.v1.json: %s", exc)
+                return {}
+            if not isinstance(raw, dict):
+                return {}
+            items = raw.get("items")
+            if not isinstance(items, dict):
+                return {}
+            cleaned: dict[str, dict[str, Any]] = {}
+            for cid, entry in items.items():
+                if (
+                    isinstance(cid, str)
+                    and cid
+                    and isinstance(entry, dict)
+                    and isinstance(entry.get("head"), dict)
+                ):
+                    cleaned[cid] = copy.deepcopy(entry)
+            return cleaned
+
+    def save_deleted_sessions(self, items: dict[str, dict[str, Any]]) -> bool:
+        """原子持久化已删除会话精简用量归档；返回是否写入成功。"""
+        if not isinstance(items, dict):
+            return False
+        cleaned: dict[str, dict[str, Any]] = {}
+        for cid, entry in items.items():
+            if (
+                isinstance(cid, str)
+                and cid
+                and isinstance(entry, dict)
+                and isinstance(entry.get("head"), dict)
+            ):
+                cleaned[cid] = copy.deepcopy(entry)
+
+        with self._meta_lock:
+            existing = self.load_deleted_sessions()
+            if existing == cleaned and (self._deleted_sessions_path.exists() or not cleaned):
+                return True
+            payload = {
+                "version": 1,
+                "savedAt": int(time.time() * 1000),
+                "items": cleaned,
+            }
+            try:
+                atomic_write_json(self._deleted_sessions_path, payload)
+                return True
+            except OSError as exc:
+                logger.warning("Failed to save deleted-sessions.v1.json: %s", exc)
+                return False
+
+    # ------------------------------------------------------------------
     # Hook 事件增量尾读与活跃度探测
     # ------------------------------------------------------------------
 
@@ -638,6 +700,7 @@ class ShardedJsonStore(SessionStore):
 
     def get_stats(self) -> dict[str, Any]:
         indexed_sessions = len(self.list_all_sessions())
+        archived_deleted_sessions = len(self.load_deleted_sessions())
         shard_files = 0
         cache_bytes = 0
 
@@ -678,6 +741,7 @@ class ShardedJsonStore(SessionStore):
             "shardCount": shard_files,
             "totalShards": SHARD_COUNT,
             "indexedSessions": indexed_sessions,
+            "archivedDeletedSessions": archived_deleted_sessions,
             "cacheBytes": cache_bytes,
             "pendingRecords": pending_records,
             "pendingBytes": pending_bytes,

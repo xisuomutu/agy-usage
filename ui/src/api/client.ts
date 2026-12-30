@@ -132,7 +132,7 @@ export class McpBridge implements ContextBridge {
 
   constructor() {
     this.app = new App(
-      { name: PLUGIN_NAME, version: '0.1.2' },
+      { name: PLUGIN_NAME, version: '0.1.3' },
       {},
       { autoResize: true, allowUnsafeEval: false },
     );

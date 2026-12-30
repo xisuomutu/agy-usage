@@ -1946,7 +1946,7 @@ class TestUsageEngine:
             },
         )
 
-        # 预先塞入一条已从 brain 删除的幽灵缓存记录，验证总览自动清理
+        # 预先塞入一条已从 brain 删除但存在消耗记录的缓存，验证用量保留且不在会话列表显示
         c_ghost = "99999999-ffff-4999-8999-999999999999"
         store.put_session(
             c_ghost,
@@ -1954,11 +1954,33 @@ class TestUsageEngine:
                 "head": {
                     "conversationId": c_ghost,
                     "schemaVersion": 2,
-                    "title": "已删除幽灵会话",
+                    "title": "已删除历史会话",
                     "projectName": "未分组工作区",
                     "transcriptPath": str(_transcript_path(brain, c_ghost)),
+                    "totalBilledTokens": 999,
                 },
                 "days": {"2026-12-22": {"dayKey": "2026-12-22", "tokens": 999}},
+                "events": [{"seq": 1, "kind": "stop_event"}],
+                "commands": [],
+                "fleetEdges": [],
+                "fleetMessages": [],
+                "childIds": [],
+            },
+        )
+        # 另塞入一条已从 brain 删除且 0 消耗的空幽灵，验证自动彻底清理
+        c_empty_ghost = "88888888-ffff-4888-8888-888888888888"
+        store.put_session(
+            c_empty_ghost,
+            {
+                "head": {
+                    "conversationId": c_empty_ghost,
+                    "schemaVersion": 2,
+                    "title": "零消耗幽灵会话",
+                    "projectName": "未分组工作区",
+                    "transcriptPath": str(_transcript_path(brain, c_empty_ghost)),
+                    "totalBilledTokens": 0,
+                },
+                "days": {},
                 "events": [],
                 "commands": [],
                 "fleetEdges": [],
@@ -1999,7 +2021,15 @@ class TestUsageEngine:
             ov = engine.get_overview(part="full", range_preset="7d")
             cards = {c["conversationId"]: c for c in ov["sessionsPage"]["items"]}
             assert c_ghost not in cards
-            assert store.get_session(c_ghost) is None
+            assert c_empty_ghost not in cards
+            assert store.get_session(c_empty_ghost) is None
+            ghost_saved = store.get_session(c_ghost)
+            assert ghost_saved is not None
+            assert ghost_saved["head"]["isDeleted"] is True
+            assert ghost_saved["events"] == []
+            # 有消耗的已删除会话保留在总计费与今日统计中
+            assert ov["todayDetail"]["deletedBilledTokens"] == 999
+            assert ov["kpi"]["totalBilledTokens"] == 15300 + 12200 + 9150 + 999
 
             # schemaVersion=1 的旧记录自动重解析：标题去除了 <USER_REQUEST>，工作区通过 subagents 恢复为 demo-rag
             assert cards[c_sub]["title"] == "检查文档检索逻辑"
@@ -2835,6 +2865,7 @@ class TestUsageEngine:
             assert ov_empty_today["todayDetail"] == {
                 "dayKey": "2026-12-25",
                 "totalBilledTokens": 0,
+                "deletedBilledTokens": 0,
                 "inputTokens": 0,
                 "cacheReadTokens": 0,
                 "cacheWriteTokens": 0,
@@ -3215,3 +3246,133 @@ class TestSideQuestionAttribution:
             assert fleet["familyTotals"]["todayBilledTokens"] == 191_000 + 151_000
         finally:
             engine.shutdown()
+
+    def test_deleted_session_usage_retained_across_cache_clear_and_hidden_from_lists(
+        self, tmp_path: Path
+    ) -> None:
+        import shutil
+        from agy_usage.storage import ShardedJsonStore
+
+        brain = tmp_path / "brain"
+        data_dir = tmp_path / "plugin-data"
+        c_keep = "1111aaaa-0000-4000-8000-000000000001"
+        c_del = "2222bbbb-0000-4000-8000-000000000002"
+
+        keep_rows = [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "created_at": "2026-12-27T02:00:00Z",
+                "content": "保留会话昨日问题",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-neon-xhigh",
+                "created_at": "2026-12-27T02:00:05Z",
+                "input_tokens": 10_000,
+                "cache_read_tokens": 20_000,
+                "output_tokens": 1_000,
+            },
+            {
+                "step_index": 2,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "created_at": "2026-12-28T03:00:00Z",
+                "content": "保留会话今日问题",
+            },
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-neon-xhigh",
+                "created_at": "2026-12-28T03:00:05Z",
+                "input_tokens": 5_000,
+                "cache_read_tokens": 15_000,
+                "output_tokens": 500,
+            },
+        ]
+        del_rows = [
+            {
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "created_at": "2026-12-28T04:00:00Z",
+                "content": "待删除会话今日问题",
+            },
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-neon-xhigh",
+                "created_at": "2026-12-28T04:00:05Z",
+                "input_tokens": 8_000,
+                "cache_read_tokens": 30_000,
+                "output_tokens": 2_000,
+            },
+        ]
+        _write_jsonl(_transcript_path(brain, c_keep), keep_rows)
+        _write_jsonl(_transcript_path(brain, c_del), del_rows)
+
+        store = ShardedJsonStore(data_dir, debounce_seconds=0.0)
+        engine = UsageEngine(
+            store=store,
+            brain_dir=brain,
+            conv_client=ConversationClient(ls_address="", csrf_token=""),
+            cold_read_gate=ColdReadGate(mem_reader=lambda: (10, 1000)),
+            backfill_pool=BackfillWorkerPool(idle_seconds=0.2),
+            today_fn=lambda: date(2026, 12, 28),
+        )
+        try:
+            ov_before = engine.get_overview(part="full", range_preset="7d")
+            # keep: 31,000 + 20,500 = 51,500; del: 40,000 -> total 91,500; today 60,500
+            assert ov_before["kpi"]["totalBilledTokens"] == 91_500
+            assert ov_before["kpi"]["todayBilledTokens"] == 60_500
+            assert ov_before["todayDetail"]["totalBilledTokens"] == 60_500
+            assert ov_before["todayDetail"]["deletedBilledTokens"] == 0
+            assert {c["conversationId"] for c in ov_before["sessionsPage"]["items"]} == {c_keep, c_del}
+            assert {s["conversationId"] for s in ov_before["todayDetail"]["sessions"]} == {c_keep, c_del}
+
+            # 模拟用户在 Antigravity 中删除 c_del 会话目录
+            shutil.rmtree(brain / c_del)
+
+            ov_after = engine.get_overview(
+                part="full",
+                range_preset="7d",
+                revision=ov_before["revision"],
+            )
+            assert ov_after["unchanged"] is False
+            assert ov_after["revision"] != ov_before["revision"]
+            # 总计费、今日消耗、趋势与热力图全部保持不变
+            assert ov_after["kpi"]["totalBilledTokens"] == 91_500
+            assert ov_after["kpi"]["todayBilledTokens"] == 60_500
+            assert ov_after["todayDetail"]["totalBilledTokens"] == 60_500
+            assert ov_after["todayDetail"]["deletedBilledTokens"] == 40_000
+            assert ov_after["tokenHeatmap"]["totalTokens"] == 91_500
+            assert ov_after["daily7d"][-1]["tokens"] == 60_500
+            # 但已删除会话从会话总览、今日会话列表与活跃选项中隐藏
+            assert [c["conversationId"] for c in ov_after["sessionsPage"]["items"]] == [c_keep]
+            assert [s["conversationId"] for s in ov_after["todayDetail"]["sessions"]] == [c_keep]
+            assert [o["conversationId"] for o in engine.list_session_options()] == [c_keep]
+            # 已转入 deleted-sessions.v1.json 归档并从活跃索引分片移除
+            assert store.get_session(c_del) is None
+            assert store.get_stats()["archivedDeletedSessions"] == 1
+
+            # 清空本地索引缓存后，已删会话历史用量归档依然安全保留
+            store.clear_index()
+            engine.invalidate_cache()
+            ov_rebuilt = engine.get_overview(part="full", range_preset="7d")
+            assert ov_rebuilt["kpi"]["totalBilledTokens"] == 91_500
+            assert ov_rebuilt["kpi"]["todayBilledTokens"] == 60_500
+            assert ov_rebuilt["todayDetail"]["deletedBilledTokens"] == 40_000
+            assert [c["conversationId"] for c in ov_rebuilt["sessionsPage"]["items"]] == [c_keep]
+
+            # 若该会话轨迹重新恢复到磁盘，自动离开已删归档并重新可见
+            _write_jsonl(_transcript_path(brain, c_del), del_rows)
+            ov_restored = engine.get_overview(part="full", range_preset="7d")
+            assert ov_restored["kpi"]["totalBilledTokens"] == 91_500
+            assert ov_restored["todayDetail"]["deletedBilledTokens"] == 0
+            assert {c["conversationId"] for c in ov_restored["sessionsPage"]["items"]} == {c_keep, c_del}
+            assert store.get_stats()["archivedDeletedSessions"] == 0
+        finally:
+            engine.shutdown()
+            store.close()

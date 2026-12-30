@@ -22,7 +22,11 @@ export function renderLocalCacheCard(store: AppStore): string {
         </div>
         <div class="storage-stat-item">
           <span class="meta-subtle">分片 / 已索引会话</span>
-          <strong>${esc(formatExactInt(stats.shardCount))} 分片 · ${esc(formatExactInt(stats.indexedSessions))} 会话</strong>
+          <strong>${esc(formatExactInt(stats.shardCount))} 分片 · ${esc(formatExactInt(stats.indexedSessions))} 会话${
+            (stats.archivedDeletedSessions ?? 0) > 0
+              ? `（另归档 ${esc(formatExactInt(stats.archivedDeletedSessions!))} 已删会话）`
+              : ''
+          }</strong>
         </div>
         <div class="storage-stat-item">
           <span class="meta-subtle">缓存占用</span>
@@ -33,7 +37,7 @@ export function renderLocalCacheCard(store: AppStore): string {
 
   const actionAreaHtml = store.clearConfirmPending
     ? `<div class="confirm-inline">
-        <span class="confirm-warning">确认清空本地索引缓存？此操作不会删除任何 Antigravity 原始对话轨迹。</span>
+        <span class="confirm-warning">确认清空本地索引缓存？此操作不会删除任何 Antigravity 原始对话轨迹，且保留已删除会话的历史用量归档。</span>
         <div class="confirm-actions">
           <button type="button" class="btn btn-xs btn-danger" data-action="confirm-clear-cache" ${store.clearingCache ? 'disabled' : ''}>
             ${store.clearingCache ? '清理中…' : '确认清空'}

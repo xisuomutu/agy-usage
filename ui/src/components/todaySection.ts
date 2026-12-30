@@ -168,6 +168,7 @@ export function renderTodaySection(store: AppStore, data: OverviewState): string
   );
 
   const sessions = detail?.sessions ?? [];
+  const deletedBilled = Math.max(0, detail?.deletedBilledTokens ?? 0);
   const isEmpty = totalBilled <= 0 && sessions.length === 0;
 
   const headerMetaHtml = isEmpty
@@ -179,6 +180,7 @@ export function renderTodaySection(store: AppStore, data: OverviewState): string
       <div class="card-header card-header-wrap">
         <div class="card-title-group">
           <h2 class="card-title">今日 Token 消耗</h2>
+          <span class="card-title-note">(含删除会话)</span>
         </div>
         <div class="today-header-meta">${headerMetaHtml}</div>
       </div>
@@ -221,16 +223,24 @@ export function renderTodaySection(store: AppStore, data: OverviewState): string
       })
     : `<div class="empty-block">${FALLBACK_DETAIL_HINT}</div>`;
 
+  const deletedNoteHtml =
+    deletedBilled > 0
+      ? `<div class="today-deleted-note">另含已删除会话今日消耗 <strong>${esc(formatTokens(deletedBilled))}</strong>，已计入上方合计与占比。</div>`
+      : '';
+
   const sessionsBodyHtml = !hasDetail
     ? `<div class="empty-block">${FALLBACK_DETAIL_HINT}</div>`
     : sessions.length === 0
-      ? `<div class="empty-block">今日暂无涉及会话明细。</div>`
-      : renderTodayProjectGroups(store, sessions, data.sessionsPage?.items ?? []);
+      ? deletedBilled > 0
+        ? `<div class="empty-block">今日涉及会话均已删除，其消耗（${esc(formatTokens(deletedBilled))}）已计入上方统计。</div>`
+        : `<div class="empty-block">今日暂无涉及会话明细。</div>`
+      : `${renderTodayProjectGroups(store, sessions, data.sessionsPage?.items ?? [])}${deletedNoteHtml}`;
 
   return `<section class="card today-card" aria-label="今日 Token 消耗">
     <div class="card-header card-header-wrap">
       <div class="card-title-group">
         <h2 class="card-title">今日 Token 消耗</h2>
+        <span class="card-title-note">(含删除会话)</span>
       </div>
       <div class="today-header-meta">${headerMetaHtml}</div>
     </div>

@@ -781,3 +781,31 @@ class TestAtomicWriteAndShardedStore:
             assert len(all_sessions) == 100
         finally:
             store.close()
+
+    def test_deleted_sessions_archive_roundtrip_and_survives_clear_index(
+        self, tmp_path: Path
+    ) -> None:
+        store = ShardedJsonStore(tmp_path, debounce_seconds=0.0)
+        try:
+            store.put_session("active-1", _sample_record("active-1", "活跃会话", 100))
+            deleted_rec = _sample_record("deleted-1", "已删除会话", 500)
+            deleted_rec["head"]["isDeleted"] = True
+            assert store.save_deleted_sessions({"deleted-1": deleted_rec}) is True
+
+            stats_before = store.get_stats()
+            assert stats_before["indexedSessions"] == 1
+            assert stats_before["archivedDeletedSessions"] == 1
+
+            # 清空活跃索引分片不会丢失已删会话历史用量归档
+            store.clear_index()
+            assert store.list_all_sessions() == {}
+            loaded = store.load_deleted_sessions()
+            assert list(loaded.keys()) == ["deleted-1"]
+            assert loaded["deleted-1"]["head"]["totalBilledTokens"] == 500
+            assert store.get_stats()["archivedDeletedSessions"] == 1
+
+            # 归档文件损坏时静默回退空字典
+            (tmp_path / "deleted-sessions.v1.json").write_text("{corrupt", encoding="utf-8")
+            assert store.load_deleted_sessions() == {}
+        finally:
+            store.close()

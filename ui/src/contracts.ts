@@ -88,6 +88,7 @@ export interface SessionHead {
   isSubagent: boolean;
   isForkedSubagent: boolean;
   isSideQuestion?: boolean;
+  isDeleted?: boolean;
   subagentRole: string | null;
   subagentTypeName: string | null;
   workspaceMode: string | null;
@@ -389,6 +390,7 @@ export interface TodaySessionItem {
 export interface TodayDetailData {
   dayKey: string;
   totalBilledTokens: number;
+  deletedBilledTokens?: number;
   inputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
@@ -450,6 +452,7 @@ export interface SettingsResponse {
     dataDir: string;
     shardCount: number;
     indexedSessions: number;
+    archivedDeletedSessions?: number;
     cacheBytes: number;
   };
 }

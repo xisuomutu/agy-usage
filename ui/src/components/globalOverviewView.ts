@@ -298,6 +298,7 @@ export function renderGlobalOverviewView(store: AppStore): string {
           <div class="kpi-head">
             ${KPI_ICONS.tokens}
             <span class="kpi-label">总计费 Token</span>
+            <span class="kpi-label-note">(含删除会话)</span>
           </div>
           <div class="kpi-value" data-count-up="">${esc(formatTokens(kpi.totalBilledTokens))}</div>
           <div class="kpi-tri-wrap" data-hl-scope="kpi-billed">
@@ -311,6 +312,7 @@ export function renderGlobalOverviewView(store: AppStore): string {
           <div class="kpi-head">
             ${KPI_ICONS.today}
             <span class="kpi-label">今日消耗 Token</span>
+            <span class="kpi-label-note">(含删除会话)</span>
           </div>
           <div class="kpi-value" data-count-up="">${esc(formatTokens(todayBilled))}</div>
           <div class="kpi-sub">${esc(todaySubText)}</div>
@@ -376,7 +378,7 @@ export function renderGlobalOverviewView(store: AppStore): string {
     <div class="card-header card-header-wrap">
       <div class="card-title-group heatmap-title-group">
         <h2 class="card-title">Token 消耗热力图</h2>
-        <span class="heatmap-subtitle">近一年每日 Token 消耗分布</span>
+        <span class="heatmap-subtitle">近一年每日 Token 消耗分布(含删除会话)</span>
       </div>
       <div class="heatmap-header-right">
         <div class="heatmap-legend" aria-label="消耗强度图例">

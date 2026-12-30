@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 PLUGIN_NAME = "agy-usage"
 PLUGIN_DISPLAY_NAME = "用量统计"
-PLUGIN_VERSION = "0.1.2"
+PLUGIN_VERSION = "0.1.3"
 APP_RESOURCE_URI = "ui://agy-usage/app.html"
 APP_RESOURCE_MIME = "text/html;profile=mcp-app"
 SCHEMA_VERSION = 5
@@ -236,6 +236,7 @@ class SessionHead:
     isSubagent: bool = False
     isForkedSubagent: bool = False
     isSideQuestion: bool = False
+    isDeleted: bool = False
     subagentRole: str | None = None
     subagentTypeName: str | None = None
     workspaceMode: str | None = None

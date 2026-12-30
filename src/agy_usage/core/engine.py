@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import threading
 import time
@@ -203,6 +204,36 @@ class UsageEngine:
         except Exception:
             pass
 
+    def _supports_deleted_archive(self) -> bool:
+        return callable(getattr(self.store, "load_deleted_sessions", None)) and callable(
+            getattr(self.store, "save_deleted_sessions", None)
+        )
+
+    def _load_deleted_sessions(self) -> dict[str, dict[str, Any]]:
+        loader = getattr(self.store, "load_deleted_sessions", None)
+        if not callable(loader):
+            return {}
+        try:
+            raw = loader()
+        except Exception:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for cid, rec in raw.items():
+            if isinstance(cid, str) and cid and isinstance(rec, dict) and isinstance(rec.get("head"), dict):
+                out[cid] = rec
+        return out
+
+    def _save_deleted_sessions(self, items: dict[str, dict[str, Any]]) -> bool:
+        saver = getattr(self.store, "save_deleted_sessions", None)
+        if not callable(saver):
+            return False
+        try:
+            return bool(saver(items))
+        except Exception:
+            return False
+
     def _get_rpc_meta_map(self, *, force: bool = False) -> dict[str, ConversationMeta]:
         now = time.monotonic()
 
@@ -358,8 +389,10 @@ class UsageEngine:
         rpc_map = self._get_rpc_meta_map()
         dirty: set[str] = set()
 
-        # 1) 融合 ConversationService 元数据（标题、projectId、父子关系）
+        # 1) 融合 ConversationService 元数据（标题、projectId、父子关系；跳过已删除归档）
         for cid, rec in records.items():
+            if rec["head"].get("isDeleted"):
+                continue
             meta = rpc_map.get(cid)
             if meta is not None and self._overlay_rpc_meta(rec, meta):
                 dirty.add(cid)
@@ -415,7 +448,10 @@ class UsageEngine:
                     root_head["projectName"] = pname
                     dirty.add(root_id)
 
+        uses_deleted_archive = self._supports_deleted_archive()
         for cid in dirty:
+            if uses_deleted_archive and records[cid]["head"].get("isDeleted"):
+                continue
             try:
                 self.store.put_session(cid, records[cid])
             except Exception:
@@ -656,11 +692,13 @@ class UsageEngine:
             for cid, (_tp, _sz, _mt) in sorted(discovered.items(), key=lambda kv: kv[1][2], reverse=True):
                 return self._resolve_root_for_active(cid, stored, discovered, rpc_map)
 
-        # 5) 缓存中最新 updatedAt
+        # 5) 缓存中最新 updatedAt（跳过已删除会话）
         best_cid: str | None = None
         best_updated = ""
         for cid, rec in stored.items():
             if not isinstance(rec, dict) or not isinstance(rec.get("head"), dict):
+                continue
+            if rec["head"].get("isDeleted") or self._is_deleted_brain_record(cid, rec, discovered):
                 continue
             upd = str(rec["head"].get("updatedAt") or "")
             if best_cid is None or upd > best_updated:
@@ -723,6 +761,8 @@ class UsageEngine:
 
         # 1) 先叠加 RPC 元数据，避免把真实独立会话或已声明子智能体误识别为分支问题
         for cid, rec in list(records.items()):
+            if rec.get("head", {}).get("isDeleted"):
+                continue
             meta = rpc_map.get(cid)
             if meta is not None and self._overlay_rpc_meta(rec, meta):
                 self.store.put_session(cid, rec)
@@ -761,6 +801,8 @@ class UsageEngine:
         # 3) 若从单会话视图冷启动且存在待归属分支问题，补齐同 projectId 顶层根会话以防竞态误归
         candidates: list[str] = []
         for cid, rec in list(records.items()):
+            if rec.get("head", {}).get("isDeleted"):
+                continue
             if not is_side_question_candidate(cid, rec, parent_map, rpc_map):
                 continue
             head = rec["head"]
@@ -871,6 +913,8 @@ class UsageEngine:
             if not isinstance(rec, dict) or not isinstance(rec.get("head"), dict):
                 continue
             head = rec["head"]
+            if head.get("isDeleted") or self._is_deleted_brain_record(cid, rec, discovered):
+                continue
             fleet_cnt = self._quick_fleet_count(cid, rec, children_by_parent.get(cid))
             options.append(
                 {
@@ -1166,13 +1210,18 @@ class UsageEngine:
             cid = self.get_active_conversation_id() or ""
 
         known_records = self.store.list_all_sessions()
+        archived_deleted = self._load_deleted_sessions()
+        for dcid, drec in archived_deleted.items():
+            if dcid not in known_records:
+                known_records[dcid] = drec
         discovered = self._discover_transcript_files()
 
         def _get_fresh(mid: str) -> dict[str, Any] | None:
             rec, _rej = self.refresh_session(mid, priority="foreground")
             if rec is not None:
                 known_records[mid] = rec
-            return rec
+                return rec
+            return known_records.get(mid)
 
         if cid:
             rec_cid = _get_fresh(cid)
@@ -1291,11 +1340,26 @@ class UsageEngine:
         # 1) 发现并按需刷新会话（超量冷会话转入后台回填池）
         discovered = self._discover_transcript_files()
         stored = self.store.list_all_sessions()
-        all_cids = set(discovered.keys()) | set(stored.keys())
+        archived_deleted = self._load_deleted_sessions()
+        uses_deleted_archive = self._supports_deleted_archive()
+        deleted_archive_dirty = False
+
+        # 若此前已归档的会话目录重新出现在磁盘上，自动从已删归档中恢复为活跃会话
+        for cid in list(archived_deleted.keys()):
+            if cid in discovered:
+                archived_deleted.pop(cid, None)
+                deleted_archive_dirty = True
 
         stale_cids: list[tuple[str, int]] = []
         for cid, (_tp, fsize, fmtime) in discovered.items():
-            if self._needs_transcript_refresh(stored.get(cid), fsize, fmtime):
+            existing_rec = stored.get(cid)
+            if isinstance(existing_rec, dict) and isinstance(existing_rec.get("head"), dict) and existing_rec["head"].get("isDeleted"):
+                existing_rec["head"]["isDeleted"] = False
+                try:
+                    self.store.put_session(cid, existing_rec)
+                except Exception:
+                    pass
+            if self._needs_transcript_refresh(existing_rec, fsize, fmtime):
                 stale_cids.append((cid, fmtime))
         stale_cids.sort(key=lambda kv: kv[1], reverse=True)
 
@@ -1317,18 +1381,60 @@ class UsageEngine:
         if bg_targets:
             self.trigger_background_backfill(bg_targets)
 
-        # 2) 构建家族归属关系（自动清理已在 brain 目录中删除的陈旧幽灵缓存）
+        # 2) 构建家族归属关系：已从 brain 删除但存在消耗记录的会话转入精简归档保留用量（仅清理 0 消耗空幽灵）
         records: dict[str, dict[str, Any]] = {}
+        moved_to_deleted_archive: list[str] = []
         for cid, rec in stored.items():
             if not (isinstance(rec, dict) and isinstance(rec.get("head"), dict)):
                 continue
-            if self._is_deleted_brain_record(cid, rec, discovered):
-                try:
-                    self.store.delete_session(cid)
-                except Exception:
-                    pass
+            head = rec["head"]
+            is_deleted = bool(head.get("isDeleted", False)) or self._is_deleted_brain_record(cid, rec, discovered)
+            if is_deleted:
+                if not _record_has_token_usage(rec):
+                    try:
+                        self.store.delete_session(cid)
+                    except Exception:
+                        pass
+                    continue
+                compact_rec = _compact_deleted_record(rec)
+                if uses_deleted_archive:
+                    archived_deleted[cid] = compact_rec
+                    deleted_archive_dirty = True
+                    moved_to_deleted_archive.append(cid)
+                else:
+                    if (
+                        not head.get("isDeleted")
+                        or head.get("runState") != "RUN_STATE_IDLE"
+                        or rec.get("events")
+                        or rec.get("commands")
+                    ):
+                        try:
+                            self.store.put_session(cid, compact_rec)
+                        except Exception:
+                            pass
+                records[cid] = compact_rec
                 continue
             records[cid] = rec
+
+        # 先原子落盘已删除会话归档，确认成功后再从活跃索引分片移除，杜绝中途崩溃丢账
+        if uses_deleted_archive and deleted_archive_dirty:
+            if self._save_deleted_sessions(archived_deleted):
+                for cid in moved_to_deleted_archive:
+                    try:
+                        self.store.delete_session(cid)
+                    except Exception:
+                        pass
+
+        # 合并已归档的已删除会话用量记录（参与统计与热力图，不在会话列表中显示）
+        for cid, drec in archived_deleted.items():
+            if cid in records or not _record_has_token_usage(drec):
+                continue
+            records[cid] = _compact_deleted_record(drec)
+
+        active_record_count = sum(1 for r in records.values() if not r["head"].get("isDeleted"))
+        all_active_cids = set(discovered.keys()) | {
+            cid for cid, r in records.items() if not r["head"].get("isDeleted")
+        }
 
         # 先按显式元数据、childIds、subagents/*.json 与 swarm/members.json 建父子映射，再归属分支问题
         parent_map = self._build_explicit_parent_map(records)
@@ -1387,14 +1493,14 @@ class UsageEngine:
             str(limit),
             "1" if self.backfill_pool.is_active() else "0",
             "1" if gate_rejected_any else "0",
-            str(len(all_cids)),
+            str(len(all_active_cids)),
         ]
         for root_id in sorted(visible_families.keys()):
             for mid in visible_families[root_id]:
                 h = records[mid]["head"]
                 rev_parts.append(
                     f"{mid}:{h.get('detailRev', '')}:{h.get('runState', '')}:"
-                    f"{h.get('projectName', '')}:{h.get('title', '')}"
+                    f"{h.get('projectName', '')}:{h.get('title', '')}:{'1' if h.get('isDeleted') else '0'}"
                 )
         rev = stable_revision(rev_parts)
 
@@ -1434,8 +1540,9 @@ class UsageEngine:
                     pt["turns"] += int(d_obj.get("turns") or 0)
         daily7d = [daily7_map[dk] for dk in day7_keys]
 
-        # 4b) 今日消耗精确汇总（固定按本地 today 聚合，不受时间范围/排序/排行筛选影响）
+        # 4b) 今日消耗精确汇总（固定按本地 today 聚合，含已删除会话用量，不受时间范围/排序/排行筛选影响）
         today_billed = 0
+        today_deleted_billed = 0
         today_in = 0
         today_cr = 0
         today_cw = 0
@@ -1504,6 +1611,7 @@ class UsageEngine:
 
             if fam_today_billed > 0:
                 root_head = records[root_id]["head"]
+                root_is_deleted = bool(root_head.get("isDeleted", False))
                 fam_project_name = str(
                     root_head.get("projectName") or derive_project_name(root_head.get("workspacePath"))
                 )
@@ -1519,37 +1627,40 @@ class UsageEngine:
                     p_entry["sessionCount"] += len(members)
                     p_entry["familyCount"] += 1
 
-                today_ctx_used = int(root_head.get("currentContextTokens") or 0)
-                today_ctx_win = (
-                    resolve_context_window(
-                        str(root_head.get("currentModel") or ""),
-                        today_ctx_used,
-                    )[0]
-                    if root_head.get("currentModel")
-                    else int(root_head.get("contextWindow") or 200_000)
-                )
-                today_sessions.append(
-                    {
-                        "conversationId": root_id,
-                        "title": str(root_head.get("title") or root_id[:8]),
-                        "projectName": fam_project_name,
-                        "currentModel": str(root_head.get("currentModel") or ""),
-                        "updatedAt": fam_latest_updated or str(root_head.get("updatedAt") or ""),
-                        "runState": str(root_head.get("runState") or "RUN_STATE_IDLE"),
-                        "fleetMemberCount": len(members),
-                        "todayBilledTokens": fam_today_billed,
-                        "todayInputTokens": fam_today_in,
-                        "todayCacheReadTokens": fam_today_cr,
-                        "todayCacheWriteTokens": fam_today_cw,
-                        "todayOutputTokens": fam_today_out,
-                        "todayCacheHitRate": calc_cache_hit_rate(fam_today_in, fam_today_cr, fam_today_cw),
-                        "todayTurns": fam_today_turns,
-                        "todayToolCalls": fam_today_tool_calls,
-                        "currentContextTokens": today_ctx_used,
-                        "contextWindow": today_ctx_win,
-                        "sharePercent": 0.0,
-                    }
-                )
+                if root_is_deleted:
+                    today_deleted_billed += fam_today_billed
+                else:
+                    today_ctx_used = int(root_head.get("currentContextTokens") or 0)
+                    today_ctx_win = (
+                        resolve_context_window(
+                            str(root_head.get("currentModel") or ""),
+                            today_ctx_used,
+                        )[0]
+                        if root_head.get("currentModel")
+                        else int(root_head.get("contextWindow") or 200_000)
+                    )
+                    today_sessions.append(
+                        {
+                            "conversationId": root_id,
+                            "title": str(root_head.get("title") or root_id[:8]),
+                            "projectName": fam_project_name,
+                            "currentModel": str(root_head.get("currentModel") or ""),
+                            "updatedAt": fam_latest_updated or str(root_head.get("updatedAt") or ""),
+                            "runState": str(root_head.get("runState") or "RUN_STATE_IDLE"),
+                            "fleetMemberCount": len(members),
+                            "todayBilledTokens": fam_today_billed,
+                            "todayInputTokens": fam_today_in,
+                            "todayCacheReadTokens": fam_today_cr,
+                            "todayCacheWriteTokens": fam_today_cw,
+                            "todayOutputTokens": fam_today_out,
+                            "todayCacheHitRate": calc_cache_hit_rate(fam_today_in, fam_today_cr, fam_today_cw),
+                            "todayTurns": fam_today_turns,
+                            "todayToolCalls": fam_today_tool_calls,
+                            "currentContextTokens": today_ctx_used,
+                            "contextWindow": today_ctx_win,
+                            "sharePercent": 0.0,
+                        }
+                    )
 
         for sess in today_sessions:
             sess["sharePercent"] = (
@@ -1579,6 +1690,7 @@ class UsageEngine:
         today_detail = {
             "dayKey": today_key,
             "totalBilledTokens": today_billed,
+            "deletedBilledTokens": today_deleted_billed,
             "inputTokens": today_in,
             "cacheReadTokens": today_cr,
             "cacheWriteTokens": today_cw,
@@ -1713,7 +1825,10 @@ class UsageEngine:
                     _merge_tally_map(fam_cmds, d_obj.get("cmds"))
 
             root_head = records[root_id]["head"]
+            root_is_deleted = bool(root_head.get("isDeleted", False))
             if not has_day_in_range:
+                if root_is_deleted:
+                    continue
                 # 兜底：若会话尚无 ActivityDay 但创建/更新时间落在范围内，也计入
                 ref_day = to_local_day_key(root_head.get("updatedAt") or root_head.get("createdAt"))
                 if not (records[root_id].get("days")) and (start_str <= ref_day <= end_str):
@@ -1721,7 +1836,7 @@ class UsageEngine:
             if not has_day_in_range:
                 continue
 
-            # 合并至全局 KPI、7 桶环与 3 类排行
+            # 合并至全局 KPI、7 桶环与 3 类排行（含已删除会话用量）
             kpi_total_families += 1
             kpi_total_sessions += len(members)
             kpi_billed += fam_billed
@@ -1749,6 +1864,10 @@ class UsageEngine:
                 p_entry["billedTokens"] += fam_billed
                 p_entry["sessionCount"] += len(members)
                 p_entry["familyCount"] += 1
+
+            # 已删除会话不出现在下方会话总览列表中
+            if root_is_deleted:
+                continue
 
             # 点击排行项筛选会话卡片
             if filter_skill and filter_skill not in fam_skills:
@@ -1815,8 +1934,8 @@ class UsageEngine:
         next_cursor = start_idx + page_size if (start_idx + page_size) < total_cards else None
 
         coverage = {
-            "indexedSessions": len(records),
-            "totalSessions": len(all_cids),
+            "indexedSessions": active_record_count,
+            "totalSessions": len(all_active_cids),
             "backfilling": self.backfill_pool.is_active(),
             "stale": gate_rejected_any or bool(bg_targets),
         }
@@ -1949,8 +2068,41 @@ class UsageEngine:
 
 
 # ---------------------------------------------------------------------------
-# 总览排行聚合辅助
+# 已删除会话用量归档与总览排行聚合辅助
 # ---------------------------------------------------------------------------
+
+
+def _record_has_token_usage(rec: dict[str, Any]) -> bool:
+    """判断会话记录是否存在任何已消耗 Token（0 消耗空幽灵可直接清理）。"""
+    head = rec.get("head")
+    if isinstance(head, dict) and int(head.get("totalBilledTokens") or 0) > 0:
+        return True
+    days = rec.get("days")
+    if isinstance(days, dict):
+        for d_obj in days.values():
+            if isinstance(d_obj, dict) and int(d_obj.get("tokens") or 0) > 0:
+                return True
+    return False
+
+
+def _compact_deleted_record(rec: dict[str, Any]) -> dict[str, Any]:
+    """裁剪已删除会话的重型明细数组，仅保留用于总览与热力图统计的精简用量账本。"""
+    head = copy.deepcopy(rec.get("head") if isinstance(rec.get("head"), dict) else {})
+    head["isDeleted"] = True
+    head["runState"] = "RUN_STATE_IDLE"
+    days = copy.deepcopy(rec.get("days") if isinstance(rec.get("days"), dict) else {})
+    child_ids = [
+        str(c) for c in (rec.get("childIds") or []) if isinstance(c, str) and c
+    ]
+    return {
+        "head": head,
+        "days": days,
+        "events": [],
+        "commands": [],
+        "fleetEdges": [],
+        "fleetMessages": [],
+        "childIds": child_ids,
+    }
 
 
 def _merge_tally_map(target: dict[str, dict[str, Any]], source: Any) -> None:

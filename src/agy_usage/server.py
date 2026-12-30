@@ -510,6 +510,9 @@ def create_server(
             "dataDir": str(raw_stats.get("dataDir") or raw_stats.get("data_dir") or resolved_data_dir),
             "shardCount": int(raw_stats.get("shardCount", raw_stats.get("shard_count", SHARD_COUNT))),
             "indexedSessions": int(raw_stats.get("indexedSessions", raw_stats.get("indexed_sessions", 0))),
+            "archivedDeletedSessions": int(
+                raw_stats.get("archivedDeletedSessions", raw_stats.get("archived_deleted_sessions", 0))
+            ),
             "cacheBytes": int(raw_stats.get("cacheBytes", raw_stats.get("cache_bytes", 0))),
         }
         return {
